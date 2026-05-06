@@ -1,0 +1,398 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>직선으로 곡면을 만들 수 있을까?</title>
+<!--
+  선직면 탐구기 v0.3c-43 (43인치 전시 디스플레이 최적화)
+  원본: v0.3c-p1 (1985줄, MH 452항 PASS)
+  설계 근거: 설계명세_선직면탐구기_43인치_v1.md
+  물리 엔진: ruled-surface-engine v1.2 (9함수 인라인, 불변)
+  §12 순서 1~5: 2컬럼 / 3D리사이즈 / 터치존 / 컨텍스트패널 / 2-모드
+-->
+<style>
+*,*::before,*::after{margin:0;padding:0;box-sizing:border-box}
+html,body{width:100%;height:100%;overflow:hidden;background:#0a0a0f;font-family:'Pretendard','Apple SD Gothic Neo',sans-serif;color:#e8e8ec;user-select:none;-webkit-user-select:none;touch-action:none}
+.hidden{display:none !important}
+
+/* 1. 2컬럼 */
+#app{display:flex;width:100vw;height:100vh}
+#viewer-area{flex:3;position:relative;overflow:hidden;background:#0a0a0f;min-width:0}
+#canvas3d{display:block;width:100%;height:100%}
+#touch-zone{flex:1;display:flex;flex-direction:column;background:rgba(10,10,18,0.95);border-left:1px solid rgba(255,255,255,0.06);min-width:240px;max-width:480px;touch-action:auto;overflow:hidden}
+
+/* 2. 관람존 오버레이 */
+#title-overlay{position:absolute;top:28px;left:36px;z-index:10;pointer-events:auto;cursor:default}
+#title-overlay h1{font-size:48px;font-weight:800;letter-spacing:-0.02em;color:#fff;text-shadow:0 2px 24px rgba(0,0,0,0.7);line-height:1.2}
+#title-overlay .subtitle{font-size:24px;font-weight:400;color:rgba(255,255,255,0.6);margin-top:8px;text-shadow:0 1px 10px rgba(0,0,0,0.5)}
+#surface-label{position:absolute;top:32px;right:36px;z-index:10;font-size:36px;font-weight:700;color:#6ee7b7;text-shadow:0 0 20px rgba(110,231,183,0.4);pointer-events:none;transition:opacity 0.4s}
+#status-label{position:absolute;bottom:28px;left:50%;transform:translateX(-50%);z-index:10;font-size:28px;font-weight:600;color:rgba(255,255,255,0.7);text-shadow:0 2px 12px rgba(0,0,0,0.5);pointer-events:none;transition:opacity 0.4s;white-space:nowrap}
+
+/* 3. 모드 스위치 */
+#mode-switch{padding:12px 16px;text-align:center;border-bottom:1px solid rgba(255,255,255,0.06);flex-shrink:0}
+#mode-switch-btn{width:100%;padding:14px 0;border-radius:12px;border:2px solid #6ee7b7;background:rgba(110,231,183,0.08);color:#6ee7b7;font-size:22px;font-weight:700;cursor:pointer;transition:all 0.3s}
+#mode-switch-btn:active{transform:scale(0.97)}
+
+/* 4. 고정 컨트롤 */
+#fixed-controls{padding:16px;display:flex;flex-direction:column;gap:12px;border-bottom:1px solid rgba(255,255,255,0.06);flex-shrink:0}
+.level-tabs{display:flex;gap:0}
+.level-tab{flex:1;height:56px;display:flex;align-items:center;justify-content:center;font-size:18px;font-weight:700;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.08);cursor:pointer;transition:all 0.2s}
+.level-tab:first-child{border-radius:12px 0 0 12px}
+.level-tab:last-child{border-radius:0 12px 12px 0}
+.level-tab.active{background:rgba(110,231,183,0.15);border-color:#6ee7b7;color:#6ee7b7}
+
+.ctrl-row{display:flex;align-items:center;gap:12px;min-height:48px}
+.ctrl-label{font-size:22px;font-weight:600;min-width:56px;color:rgba(255,255,255,0.8)}
+.ctrl-value{font-size:24px;font-weight:500;min-width:64px;text-align:right;color:#6ee7b7;font-variant-numeric:tabular-nums;transition:opacity 0.3s}
+input[type=range]{flex:1;height:16px;-webkit-appearance:none;appearance:none;background:rgba(255,255,255,0.12);border-radius:8px;outline:none;cursor:pointer}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:40px;height:40px;border-radius:50%;background:#6ee7b7;border:3px solid #fff;cursor:pointer;box-shadow:0 0 10px rgba(110,231,183,0.5)}
+
+#button-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.btn{display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:56px;padding:8px 4px;border:1px solid rgba(255,255,255,0.12);border-radius:12px;background:rgba(255,255,255,0.04);color:#e8e8ec;font-size:14px;font-weight:600;cursor:pointer;transition:background 0.2s,border-color 0.2s}
+.btn .btn-icon{font-size:28px;line-height:1}
+.btn:hover,.btn:active{background:rgba(110,231,183,0.1);border-color:rgba(110,231,183,0.3)}
+.btn.active{background:rgba(110,231,183,0.15);border-color:#6ee7b7;color:#6ee7b7}
+.btn-badge{position:relative}
+.btn-badge .badge{position:absolute;top:2px;right:2px;min-width:20px;height:20px;border-radius:10px;background:#f59e0b;color:#000;font-size:12px;font-weight:700;display:none;align-items:center;justify-content:center;padding:0 5px;line-height:20px}
+.btn-badge .badge.show{display:flex}
+
+/* 5. 컨텍스트 패널 */
+#context-panel{flex:1;overflow-y:auto;overflow-x:hidden;padding:0;min-height:0}
+.ctx-content{display:none;padding:16px;height:100%;overflow-y:auto}
+.ctx-content.visible{display:block}
+
+/* 도전 카드 */
+.ch-header{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px}
+.ch-title{font-size:24px;font-weight:700;color:#fff;line-height:1.3;white-space:pre-line}
+.ch-emoji{font-size:32px;margin-right:10px}
+.ch-nav{display:flex;gap:8px}
+.ch-nav-btn{width:48px;height:48px;border-radius:12px;border:1px solid rgba(255,255,255,0.15);background:rgba(255,255,255,0.06);color:#e8e8ec;font-size:20px;cursor:pointer;display:flex;align-items:center;justify-content:center;transition:background 0.2s}
+.ch-nav-btn:hover{background:rgba(110,231,183,0.15)}
+.ch-nav-btn:disabled{opacity:0.3;cursor:default}
+.ch-progress{margin:12px 0}
+.progress-bar{height:12px;border-radius:6px;background:rgba(255,255,255,0.1);overflow:hidden}
+.progress-fill{height:100%;border-radius:6px;background:#6ee7b7;transition:width 0.4s ease-out;width:0%}
+.ch-message{font-size:20px;color:rgba(255,255,255,0.65);line-height:1.5;min-height:48px;transition:color 0.3s}
+.ch-message.achieved{color:#6ee7b7;font-weight:600}
+.ch-hint-btn{margin-top:10px;padding:10px 16px;border-radius:10px;border:1px solid rgba(255,255,255,0.1);background:rgba(255,255,255,0.04);color:rgba(255,255,255,0.5);font-size:18px;cursor:pointer;transition:all 0.2s}
+.ch-hint-btn:hover{background:rgba(255,255,255,0.08);color:rgba(255,255,255,0.7)}
+.ch-hint{font-size:18px;color:rgba(251,191,36,0.8);margin-top:10px;display:none;white-space:pre-line}
+.ch-hint.show{display:block}
+.ch-dots{display:flex;gap:8px;justify-content:center;margin-top:14px}
+.ch-dot{width:12px;height:12px;border-radius:50%;background:rgba(255,255,255,0.2);transition:all 0.3s}
+.ch-dot.active{background:#6ee7b7;transform:scale(1.3)}
+.ch-dot.done{background:#34d399}
+
+/* 갤러리 */
+.gallery-title{font-size:18px;font-weight:700;color:rgba(255,255,255,0.6);margin-bottom:12px}
+.gallery-cards-container{display:flex;flex-wrap:wrap;gap:10px}
+.gallery-card{width:120px;border-radius:12px;border:1px solid rgba(255,255,255,0.1);background:rgba(255,255,255,0.03);padding:8px;cursor:pointer;transition:border-color 0.2s,background 0.2s;text-align:center}
+.gallery-card:hover{border-color:rgba(110,231,183,0.4);background:rgba(110,231,183,0.05)}
+.gallery-card canvas{width:104px;height:80px;border-radius:8px;background:rgba(0,0,0,0.3);display:block;margin:0 auto}
+.gallery-card-type{font-size:13px;font-weight:600;color:rgba(255,255,255,0.5);margin-top:4px;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.gallery-card-tag{font-size:15px;margin-top:3px;min-height:20px}
+.gallery-card-tag.empty{color:rgba(255,255,255,0.3);font-size:13px}
+.gallery-empty{font-size:20px;color:rgba(255,255,255,0.35);padding:20px;text-align:center}
+
+#metaphor-selector{display:none;margin-top:14px;padding:14px;background:rgba(251,191,36,0.05);border:1px solid rgba(251,191,36,0.2);border-radius:14px}
+#metaphor-selector.visible{display:block}
+.metaphor-title{font-size:20px;font-weight:700;color:#fff;margin-bottom:12px;text-align:center}
+.metaphor-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.metaphor-option{padding:12px 8px;border-radius:12px;border:1px solid rgba(255,255,255,0.1);background:rgba(255,255,255,0.03);cursor:pointer;text-align:center;transition:all 0.2s;min-height:56px}
+.metaphor-option:hover{border-color:rgba(251,191,36,0.5);background:rgba(251,191,36,0.08)}
+.metaphor-option.selected{border-color:#fbbf24;background:rgba(251,191,36,0.15)}
+.metaphor-emoji{font-size:32px;display:block;margin-bottom:4px}
+.metaphor-text{font-size:15px;font-weight:600;color:rgba(255,255,255,0.8)}
+
+/* 수학 패널 */
+.math-header{font-size:22px;font-weight:700;color:#818cf8;margin-bottom:14px;text-align:center}
+.math-transition{padding:12px 16px;border-radius:12px;margin-bottom:16px;background:rgba(129,140,248,0.08);border:1px solid rgba(129,140,248,0.15)}
+.math-transition-row{display:flex;align-items:center;gap:10px;margin-bottom:8px}
+.math-transition-row:last-child{margin-bottom:0}
+.math-transition-label{font-size:16px;font-weight:700;min-width:56px}
+.math-transition-label.mine{color:#fbbf24}
+.math-transition-label.math{color:#818cf8}
+.math-transition-text{font-size:18px;color:rgba(255,255,255,0.85)}
+.math-transition-arrow{text-align:center;color:rgba(255,255,255,0.3);font-size:20px;margin:6px 0}
+.math-equation-box{padding:16px;border-radius:14px;text-align:center;background:rgba(0,0,0,0.3);border:1px solid rgba(255,255,255,0.08);margin-bottom:14px}
+.math-equation{font-size:28px;font-weight:700;color:#e8e8ec;letter-spacing:0.02em;font-family:'Courier New',monospace}
+.math-term{cursor:pointer;padding:8px 14px;border-radius:8px;transition:background 0.2s,color 0.2s;font-size:22px;font-weight:600}
+.math-term:hover{background:rgba(129,140,248,0.2)}
+.math-term.highlight-a{background:rgba(251,191,36,0.25);color:#fbbf24}
+.math-term.highlight-c{background:rgba(110,231,183,0.25);color:#6ee7b7}
+.math-params{display:flex;gap:14px;justify-content:center;margin-bottom:14px}
+.math-param{padding:12px 18px;border-radius:12px;text-align:center;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.08);cursor:pointer;transition:all 0.2s;min-height:56px}
+.math-param:hover{border-color:rgba(129,140,248,0.4)}
+.math-param.active-a{border-color:#fbbf24;background:rgba(251,191,36,0.1)}
+.math-param.active-c{border-color:#6ee7b7;background:rgba(110,231,183,0.1)}
+.math-param-name{font-size:18px;font-weight:700}
+.math-param-name.color-a{color:#fbbf24}
+.math-param-name.color-c{color:#6ee7b7}
+.math-param-value{font-size:22px;font-weight:600;color:rgba(255,255,255,0.9);font-variant-numeric:tabular-nums;margin-top:3px}
+.math-param-desc{font-size:14px;color:rgba(255,255,255,0.45);margin-top:3px}
+.math-unavailable{font-size:18px;color:rgba(255,255,255,0.4);text-align:center;padding:20px 0;line-height:1.6}
+
+/* 프로필 */
+.profile-title{font-size:18px;font-weight:700;color:rgba(255,255,255,0.6);margin-bottom:10px}
+#profile-canvas{width:100%;aspect-ratio:1/1.2;background:rgba(0,0,0,0.3);border-radius:10px}
+
+/* 6. 예측 패널 — 관람존 중앙 모달 */
+#prediction-panel{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:90;width:min(480px,60%);background:rgba(15,15,25,0.92);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);border:1px solid rgba(251,191,36,0.25);border-radius:20px;padding:28px 32px;display:none;text-align:center;touch-action:auto;animation:predFadeIn 0.4s ease-out forwards}
+#prediction-panel.visible{display:block}
+@keyframes predFadeIn{0%{opacity:0;transform:translate(-50%,-50%) scale(0.92)}100%{opacity:1;transform:translate(-50%,-50%) scale(1)}}
+.pred-question{font-size:24px;font-weight:700;color:#fff;line-height:1.4;margin-bottom:20px;white-space:pre-line}
+.pred-choices{display:flex;gap:12px;justify-content:center;flex-wrap:wrap;margin-bottom:18px}
+.pred-choice{flex:1;min-width:120px;max-width:160px;padding:16px 12px;border-radius:16px;border:2px solid rgba(255,255,255,0.12);background:rgba(255,255,255,0.04);cursor:pointer;transition:all 0.25s;text-align:center}
+.pred-choice:hover{border-color:rgba(251,191,36,0.5);background:rgba(251,191,36,0.08)}
+.pred-choice.selected{border-color:#fbbf24;background:rgba(251,191,36,0.15)}
+.pred-choice-emoji{font-size:36px;margin-bottom:8px;display:block}
+.pred-choice-text{font-size:18px;font-weight:600;color:rgba(255,255,255,0.85);line-height:1.3}
+.pred-verify{font-size:20px;color:#fbbf24;font-weight:600;margin-top:14px;display:none}
+.pred-verify.show{display:block}
+.pred-result{margin-top:16px;padding:16px;border-radius:14px;background:rgba(110,231,183,0.08);border:1px solid rgba(110,231,183,0.2);display:none;text-align:left}
+.pred-result.show{display:block}
+.pred-result-row{display:flex;align-items:flex-start;gap:10px;margin-bottom:10px}
+.pred-result-label{font-size:16px;font-weight:700;min-width:70px}
+.pred-result-label.yours{color:#fbbf24}
+.pred-result-label.actual{color:#6ee7b7}
+.pred-result-text{font-size:18px;color:rgba(255,255,255,0.8);line-height:1.4}
+.pred-wonder{font-size:18px;color:rgba(255,255,255,0.6);font-style:italic;margin-top:12px;text-align:center}
+.pred-dismiss{margin-top:16px;padding:12px 24px;border-radius:12px;border:1px solid rgba(255,255,255,0.15);background:rgba(255,255,255,0.06);color:#e8e8ec;font-size:20px;font-weight:600;cursor:pointer;transition:background 0.2s;display:none}
+.pred-dismiss:hover{background:rgba(110,231,183,0.15)}
+.pred-dismiss.show{display:inline-block}
+
+/* 7. 전체 화면 오버레이 */
+#celebration-overlay{position:fixed;top:0;left:0;width:100%;height:100%;z-index:100;pointer-events:none;display:none;align-items:center;justify-content:center}
+#celebration-overlay.show{display:flex}
+.celebrate-text{font-size:64px;font-weight:900;color:#6ee7b7;text-shadow:0 0 40px rgba(110,231,183,0.6),0 0 80px rgba(110,231,183,0.3);animation:celebratePop 0.6s cubic-bezier(0.34,1.56,0.64,1) forwards,celebrateFade 0.5s 1.5s forwards;transform:scale(0)}
+@keyframes celebratePop{0%{transform:scale(0);opacity:0}100%{transform:scale(1);opacity:1}}
+@keyframes celebrateFade{0%{opacity:1}100%{opacity:0}}
+#reset-flash{position:fixed;top:0;left:0;width:100%;height:100%;z-index:200;pointer-events:none;background:rgba(110,231,183,0.15);opacity:0;transition:opacity 0.15s}
+#reset-flash.show{opacity:1}
+.particle{position:absolute;width:8px;height:8px;border-radius:50%;pointer-events:none;animation:particleBurst 1.2s ease-out forwards}
+@keyframes particleBurst{0%{transform:translate(0,0) scale(1);opacity:1}100%{transform:translate(var(--dx),var(--dy)) scale(0);opacity:0}}
+
+/* 8. 모드 가시성 */
+body.mode-exhibit #fixed-controls{display:none}
+body.mode-exhibit #context-panel{display:none}
+body.mode-exhibit #mode-switch-btn{border-color:#6ee7b7}
+body.mode-explore #mode-switch-btn{border-color:rgba(255,255,255,0.2);background:rgba(255,255,255,0.04);color:rgba(255,255,255,0.6)}
+</style>
+</head>
+<body class="mode-exhibit">
+<div id="app">
+  <div id="viewer-area">
+    <canvas id="canvas3d"></canvas>
+    <div id="title-overlay"><h1>직선으로 곡면을<br>만들 수 있을까?</h1><div class="subtitle" id="subtitle">막대를 비틀어 보세요</div></div>
+    <div id="surface-label"></div>
+    <div id="status-label">화면을 터치하여 탐구를 시작하세요</div>
+    <div id="prediction-panel">
+      <div class="pred-question" id="pred-question"></div>
+      <div class="pred-choices" id="pred-choices"></div>
+      <div class="pred-verify" id="pred-verify">🔍 직접 확인해 볼까?</div>
+      <div class="pred-result" id="pred-result"></div>
+      <button class="pred-dismiss" id="pred-dismiss">다음으로</button>
+    </div>
+  </div>
+  <div id="touch-zone">
+    <div id="mode-switch"><button id="mode-switch-btn">🔬 탐구하기</button></div>
+    <div id="fixed-controls">
+      <div class="level-tabs"><div class="level-tab active" data-level="0">놀이</div><div class="level-tab" data-level="1">탐색</div><div class="level-tab" data-level="2">발견</div></div>
+      <div class="ctrl-row"><span class="ctrl-label">비틀림</span><input type="range" id="slider-psi" min="0" max="180" value="0" step="1"><span class="ctrl-value" id="val-psi">0°</span></div>
+      <div class="ctrl-row hidden" id="row-R"><span class="ctrl-label">R</span><input type="range" id="slider-R" min="5" max="30" value="20" step="1"><span class="ctrl-value" id="val-R">2.0</span></div>
+      <div class="ctrl-row hidden" id="row-Rt"><span class="ctrl-label">R<sub>t</sub></span><input type="range" id="slider-Rt" min="0" max="30" value="20" step="1"><span class="ctrl-value" id="val-Rt">2.0</span></div>
+      <div class="ctrl-row hidden" id="row-section"><span class="ctrl-label">단면</span><input type="range" id="slider-section" min="-100" max="100" value="0" step="1"><span class="ctrl-value" id="val-section">y=0</span></div>
+      <div id="button-grid">
+        <button class="btn active" id="btn-play" title="회전"><span class="btn-icon">⏸</span></button>
+        <button class="btn" id="btn-ghost" title="잔상"><span class="btn-icon">👻</span></button>
+        <button class="btn" id="btn-wireframe" title="격자"><span class="btn-icon">🔲</span></button>
+        <button class="btn hidden" id="btn-section-vis" title="단면"><span class="btn-icon">✂️</span></button>
+        <button class="btn" id="btn-challenge" title="도전"><span class="btn-icon">🎯</span></button>
+        <button class="btn btn-badge" id="btn-gallery" title="갤러리"><span class="btn-icon">📸</span><span class="badge" id="gallery-badge"></span></button>
+        <button class="btn hidden" id="btn-math" title="수학"><span class="btn-icon">📐</span></button>
+        <button class="btn hidden" id="btn-profile" title="프로필"><span class="btn-icon">📊</span></button>
+      </div>
+    </div>
+    <div id="context-panel">
+      <div id="challenge-panel" class="ctx-content"><div class="ch-header"><div style="display:flex;align-items:center;"><span class="ch-emoji" id="ch-emoji">🎯</span><span class="ch-title" id="ch-title">도전!</span></div><div class="ch-nav"><button class="ch-nav-btn" id="ch-prev" title="이전">◀</button><button class="ch-nav-btn" id="ch-next" title="다음">▶</button></div></div><div class="ch-progress"><div class="progress-bar"><div class="progress-fill" id="ch-progress-fill"></div></div></div><div class="ch-message" id="ch-message">슬라이더를 움직여 보세요</div><button class="ch-hint-btn" id="ch-hint-btn">💡 힌트</button><div class="ch-hint" id="ch-hint"></div><div class="ch-dots" id="ch-dots"></div></div>
+      <div id="gallery-panel" class="ctx-content"><div class="gallery-title">🌟 발견 갤러리</div><div class="gallery-cards-container" id="gallery-cards"></div><div id="metaphor-selector"><div class="metaphor-title">이 모양을 뭐라고 부를까?</div><div class="metaphor-grid" id="metaphor-grid"></div></div></div>
+      <div id="math-panel" class="ctx-content"><div class="math-header">📐 수학자의 이름</div><div id="math-transition-area"></div><div id="math-equation-area"></div></div>
+      <div id="profile-panel" class="ctx-content"><div class="profile-title">y − ρ 프로필</div><canvas id="profile-canvas"></canvas></div>
+    </div>
+  </div>
+</div>
+<div id="celebration-overlay"><div class="celebrate-text" id="celebrate-text">🎉 성공!</div></div>
+<div id="reset-flash"></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js" onerror="var s=document.createElement('script');s.src='./three.min.js';document.head.appendChild(s);"></script>
+<script>
+function computeRodPoints(R_b,R_t,H,psi,n){const c=n+1,o=new Float64Array(c*3),cp=Math.cos(psi),sp=Math.sin(psi);for(let i=0;i<=n;i++){const t=i/n,m=1-t,d=i*3;o[d]=m*R_b+t*R_t*cp;o[d+1]=-H+2*H*t;o[d+2]=t*R_t*sp}return o}
+function computeSurfaceVertices(rod,nRot,pB,nB){const nT=rod.length/3,nP=nRot+1,s=nT*nP*3;const pos=(pB&&pB.length>=s)?pB:new Float32Array(s);const nor=(nB&&nB.length>=s)?nB:new Float32Array(s);const li=(nT-1)*3;const xP=rod[li]-rod[0],yP=rod[li+1]-rod[1],zP=rod[li+2]-rod[2];const rA=new Float64Array(nT),rpA=new Float64Array(nT);for(let i=0;i<nT;i++){const si=i*3,x=rod[si],z=rod[si+2],r=Math.sqrt(x*x+z*z);rA[i]=r;rpA[i]=r>1e-12?(x*xP+z*zP)/r:Math.sqrt(xP*xP+zP*zP)}const dP=2*Math.PI/nRot;for(let j=0;j<nP;j++){const ph=j*dP,cp=Math.cos(ph),sp=Math.sin(ph);for(let i=0;i<nT;i++){const r=rA[i],rp=rpA[i],y=rod[i*3+1],d=(j*nT+i)*3;pos[d]=r*cp;pos[d+1]=y;pos[d+2]=r*sp;let nx=yP*cp,ny=-rp,nz=yP*sp;const l=Math.sqrt(nx*nx+ny*ny+nz*nz);if(l>1e-12){nx/=l;ny/=l;nz/=l}else{nx=cp;ny=0;nz=sp}nor[d]=nx;nor[d+1]=ny;nor[d+2]=nz}}return{positions:pos,normals:nor,nT,nPhi:nP}}
+function computeSectionRadius(Rb,Rt,H,psi,y){const t=(y+H)/(2*H),m=1-t,x=m*Rb+t*Rt*Math.cos(psi),z=t*Rt*Math.sin(psi);return Math.sqrt(x*x+z*z)}
+function computeProfileCurve(Rb,Rt,H,psi,n){const o=new Float64Array(n*2),cp=Math.cos(psi),sp=Math.sin(psi),iv=1/(n-1);for(let i=0;i<n;i++){const t=i*iv,m=1-t,y=-H+2*H*t,x=m*Rb+t*Rt*cp,z=t*Rt*sp;o[i*2]=y;o[i*2+1]=Math.sqrt(x*x+z*z)}return o}
+function computeStandardForm(Rb,Rt,H,psi){const E=1e-8;if(Math.abs(Rb-Rt)>E)return null;const R=Rb;if(R<E||psi<E||Math.abs(psi-Math.PI)<E)return null;const hp=psi/2,a=R*Math.cos(hp),c=H/Math.tan(hp);return{a,c,equation:`(x²+z²)/${(a*a).toFixed(4)} - y²/${(c*c).toFixed(4)} = 1`}}
+function computeIndices(nT,nP){const q=(nT-1)*(nP-1),o=new Uint32Array(q*6);let p=0;for(let j=0;j<nP-1;j++)for(let i=0;i<nT-1;i++){const a=j*nT+i,b=a+1,c=(j+1)*nT+i,d=c+1;o[p++]=a;o[p++]=b;o[p++]=d;o[p++]=a;o[p++]=d;o[p++]=c}return o}
+function classifySurface(Rb,Rt,H,psi){const E=1e-8;if(Rb<E&&Rt<E)return{type:'degenerate',label_ko:'퇴화 (선분)',label_en:'Degenerate'};const sym=Math.abs(Rb-Rt)<E,np=psi<E,fp=Math.abs(psi-Math.PI)<E;if(sym){if(np)return{type:'cylinder',label_ko:'원기둥',label_en:'Cylinder'};if(fp)return{type:'axis_contact',label_ko:'축 접촉',label_en:'Axis contact'};return{type:'hyperboloid',label_ko:'일엽 쌍곡면',label_en:'Hyperboloid'}}const oz=Rb<E||Rt<E;if(np)return oz?{type:'cone',label_ko:'원뿔',label_en:'Cone'}:{type:'frustum',label_ko:'원뿔대',label_en:'Frustum'};return{type:'asymmetric_hyperboloid',label_ko:'비대칭 쌍곡면',label_en:'Asymmetric hyperboloid'}}
+function computeWaistRadius(Rb,Rt,H,psi){const cp=Math.cos(psi),sp=Math.sin(psi),A=-Rb+Rt*cp,B=Rt*sp,d=A*A+B*B;let tm;if(d<1e-24)tm=0;else tm=-Rb*A/d;tm=Math.max(0,Math.min(1,tm));const m=1-tm,x=m*Rb+tm*Rt*cp,z=tm*Rt*sp;return{waistRadius:Math.sqrt(x*x+z*z),waistY:-H+2*H*tm,waistT:tm}}
+function checkGoal(st,gl){const{R_b,R_t,H,psi}=st,tol=gl.tolerance||0.1;switch(gl.type){case'cylinder':{const c=classifySurface(R_b,R_t,H,psi);return{achieved:c.type==='cylinder',progress:Math.max(0,1-psi/Math.PI),message_ko:c.type==='cylinder'?'직선이 원기둥을 만들었어요!':'비틀림을 줄여 보세요'}}case'min_waist':{const w=computeWaistRadius(R_b,R_t,H,psi),mx=Math.max(R_b,R_t,0.01),wr=w.waistRadius/mx,p=Math.max(0,Math.min(1,1-wr)),a=wr<(gl.thresholdRatio||0.75);return{achieved:a,progress:p,message_ko:a?`허리가 ${w.waistRadius.toFixed(2)}까지 좁아졌어요!`:`지금 허리: ${w.waistRadius.toFixed(2)} — 더 비틀어 보세요`}}case'cone':{const c=classifySurface(R_b,R_t,H,psi),mx=Math.max(R_b,0.01),rp=Math.max(0,1-R_t/mx),pp=Math.max(0,1-psi/Math.PI);return{achieved:c.type==='cone',progress:Math.min(rp,pp),message_ko:c.type==='cone'?'직선으로 원뿔을 만들었어요!':R_t>tol?'상단 반지름을 줄여 보세요':'비틀림도 없애야 해요'}}case'section_observe':{const ty=gl.targetY||0,sa=!!st.showSection,sn=sa&&Math.abs((st.sectionY||0)-ty)<(gl.tolerance||0.5)*H,ht=psi>0.1,a=sa&&sn&&ht;let p=0;if(!sa)p=0;else if(!ht)p=0.3;else if(!sn)p=0.6;else p=1;return{achieved:a,progress:p,message_ko:a?`단면 반지름: ${computeSectionRadius(R_b,R_t,H,psi,st.sectionY||0).toFixed(2)}`:!sa?'단면 버튼을 눌러 보세요':!ht?'먼저 막대를 비틀어 보세요':'단면을 가운데(y=0)로 이동해 보세요'}}case'match_surface':{const c=classifySurface(R_b,R_t,H,psi);return{achieved:c.type===gl.targetType,progress:c.type===gl.targetType?1:0.5,message_ko:c.type===gl.targetType?`${c.label_ko}을(를) 찾았어요!`:'다른 모양을 만들어 보세요'}}default:return{achieved:false,progress:0,message_ko:'알 수 없는 도전'}}}
+
+const STATE={psi:0,R:2.0,Rt:2.0,H:3.0,level:0,playing:true,rotAngle:0,rotSpeed:1.2,showGhost:false,showWireframe:false,showSection:false,sectionY:0,nRod:60,nRot:72,nGhost:24,idleTimer:0,IDLE_TIMEOUT:60000,autoDemo:false,autoDemoStart:0,mode:'exhibit',contextPanel:null,challengeActive:false,challengeIdx:0,challengeCompleted:[false,false,false,false],challengeCelebrating:false,predictionActive:false,predictionIdx:-1,predictionChoice:-1,predictionVerified:false,predictionSnapshotPsi:0,gallery:[],galleryOpen:false,metaphorTarget:-1,mathOpen:false,mathHighlight:null,mathUnlocked:false};
+
+const METAPHOR_TAGS=[{emoji:'⏳',text:'모래시계'},{emoji:'🏗️',text:'냉각탑'},{emoji:'🎺',text:'나팔'},{emoji:'🥫',text:'깡통'},{emoji:'🔺',text:'깔때기'},{emoji:'🧶',text:'실타래'}];
+
+const CHALLENGES=[
+  {id:1,emoji:'🎯',title:'원기둥을 만들어 봐!',hint:'비틀림을 없애면 어떻게 될까?',goal:{type:'cylinder'},minLevel:0},
+  {id:2,emoji:'🔍',title:'허리가 가장 좁은\n모양을 찾아봐!',hint:'비틀림을 천천히 바꿔 보면...\n어디쯤에서 가장 좁아질까?',goal:{type:'min_waist',thresholdRatio:0.75},minLevel:1},
+  {id:3,emoji:'⭐',title:'직선으로 원뿔을\n만들 수 있을까?',hint:'상단 반지름을 줄여 보면...',goal:{type:'cone'},minLevel:2},
+  {id:4,emoji:'✂️',title:'가운데를 자르면\n무슨 모양일까?',hint:'단면 버튼을 누르고\ny=0 근처로 이동해 봐',goal:{type:'section_observe',targetY:0,tolerance:0.5},minLevel:2}
+];
+
+const PREDICTIONS=[
+  {afterChallenge:0,question:'비틀림을 조금 주면\n모양이 어떻게 바뀔까?',choices:[{emoji:'🟰',text:'변하지 않아'},{emoji:'⏳',text:'가운데가 좁아져'},{emoji:'🔄',text:'위아래가\n어긋나기만 해'}],bestIdx:1,verifyHint:'비틀림 슬라이더를 천천히 올려 보세요',checkVerify:function(st){return st.psi>Math.PI/6},getActualText:function(){return'가운데가 좁아지는 곡면이 나타났어요!'},wonder:'직선이 곡면을 만든다니, 신기하지 않나요?'},
+  {afterChallenge:1,question:'이 곡면을 가로로\n잘라보면 무슨 모양일까?',choices:[{emoji:'⭕',text:'원'},{emoji:'🥚',text:'타원'},{emoji:'〰️',text:'구불구불한 모양'}],bestIdx:0,verifyHint:'단면 버튼을 누르고 높이를 바꿔 보세요',checkVerify:function(st){return st.showSection&&st.psi>0.1},getActualText:function(){return'어느 높이에서 잘라도 정확한 원이에요!'},wonder:'곡면인데 모든 단면이 원이라니!'},
+  {afterChallenge:2,question:'이 원뿔에 비틀림을\n살짝 주면 어떻게 될까?',choices:[{emoji:'📐',text:'원뿔 그대로야'},{emoji:'💥',text:'모양이 깨져버려'},{emoji:'✨',text:'새로운 곡면이\n나타나'}],bestIdx:2,verifyHint:'비틀림 슬라이더를 조금 올려 보세요',checkVerify:function(st){return st.psi>Math.PI/8&&st.R_t<0.3},getActualText:function(){return'비대칭 쌍곡면이 나타났어요!'},wonder:'원뿔도 비틀 수 있다니, 직선의 힘이 대단하죠?'}
+];
+
+// Three.js 초기화 — 관람존 기준
+const canvas=document.getElementById('canvas3d');
+const viewerArea=document.getElementById('viewer-area');
+const renderer=new THREE.WebGLRenderer({canvas,antialias:true,alpha:false});
+renderer.setPixelRatio(1);
+renderer.setClearColor(0x0a0a0f,1);
+renderer.setSize(viewerArea.clientWidth,viewerArea.clientHeight);
+const scene=new THREE.Scene();
+const camera=new THREE.PerspectiveCamera(45,viewerArea.clientWidth/viewerArea.clientHeight,0.1,100);
+scene.add(new THREE.AmbientLight(0x404060,0.6));
+const dirLight=new THREE.DirectionalLight(0xffffff,0.8);dirLight.position.set(5,8,5);scene.add(dirLight);
+scene.add(new THREE.HemisphereLight(0x6ee7b7,0x1a1a2e,0.3));
+const axisMesh=new THREE.Mesh(new THREE.CylinderGeometry(0.02,0.02,STATE.H*2.4,8),new THREE.MeshBasicMaterial({color:0x444466,transparent:true,opacity:0.5}));scene.add(axisMesh);
+const diskGeo=new THREE.RingGeometry(0,1,64);const diskMat=new THREE.MeshBasicMaterial({color:0x334455,transparent:true,opacity:0.15,side:THREE.DoubleSide});
+const diskTop=new THREE.Mesh(diskGeo,diskMat);diskTop.rotation.x=-Math.PI/2;diskTop.position.y=STATE.H;
+const diskBot=new THREE.Mesh(diskGeo.clone(),diskMat.clone());diskBot.rotation.x=-Math.PI/2;diskBot.position.y=-STATE.H;scene.add(diskTop,diskBot);
+const surfMat=new THREE.MeshPhongMaterial({color:0x3b82f6,transparent:true,opacity:0.55,side:THREE.DoubleSide,shininess:60,specular:0x88aaff});
+const surfWireMat=new THREE.MeshBasicMaterial({color:0x6ee7b7,wireframe:true,transparent:true,opacity:0.3});
+const surfGeo=new THREE.BufferGeometry();const surfMesh=new THREE.Mesh(surfGeo,surfMat);const surfWire=new THREE.Mesh(surfGeo,surfWireMat);surfWire.visible=false;scene.add(surfMesh,surfWire);
+const rodMesh=new THREE.Mesh((()=>{const g=new THREE.CylinderGeometry(0.04,0.04,1,8);g.translate(0,0.5,0);return g})(),new THREE.MeshBasicMaterial({color:0xfbbf24}));scene.add(rodMesh);
+const ghostMesh=new THREE.InstancedMesh((()=>{const g=new THREE.CylinderGeometry(0.025,0.025,1,6);g.translate(0,0.5,0);return g})(),new THREE.MeshBasicMaterial({color:0xfbbf24,transparent:true,opacity:0.12}),STATE.nGhost);ghostMesh.visible=false;scene.add(ghostMesh);
+const sectionMesh=new THREE.Mesh(new THREE.RingGeometry(0,1,64),new THREE.MeshBasicMaterial({color:0xf59e0b,transparent:true,opacity:0.4,side:THREE.DoubleSide}));sectionMesh.rotation.x=-Math.PI/2;sectionMesh.visible=false;scene.add(sectionMesh);
+const WAIST_BAND=0.10;
+const waistHighlightMat=new THREE.MeshBasicMaterial({color:0xfbbf24,transparent:true,opacity:0.8,side:THREE.DoubleSide});
+const waistHighlight=new THREE.Mesh(new THREE.RingGeometry(1-WAIST_BAND,1+WAIST_BAND,64),waistHighlightMat);waistHighlight.rotation.x=-Math.PI/2;waistHighlight.visible=false;scene.add(waistHighlight);
+const cAxisMat=new THREE.MeshBasicMaterial({color:0x6ee7b7,transparent:true,opacity:0.7});
+const cAxisMesh=new THREE.Mesh(new THREE.CylinderGeometry(0.06,0.06,1,8),cAxisMat);cAxisMesh.visible=false;scene.add(cAxisMesh);
+const cMarkerGeo=new THREE.TorusGeometry(0.3,0.05,8,32);
+const cMarkerTop=new THREE.Mesh(cMarkerGeo,cAxisMat.clone());const cMarkerBot=new THREE.Mesh(cMarkerGeo,cAxisMat.clone());
+cMarkerTop.rotation.x=Math.PI/2;cMarkerBot.rotation.x=Math.PI/2;cMarkerTop.visible=false;cMarkerBot.visible=false;scene.add(cMarkerTop,cMarkerBot);
+const maxVerts=(STATE.nRod+1)*(STATE.nRot+1);const posBuf=new Float32Array(maxVerts*3);const normBuf=new Float32Array(maxVerts*3);const indexBuf=computeIndices(STATE.nRod+1,STATE.nRot+1);
+const posAttr=new THREE.BufferAttribute(posBuf,3);const normAttr=new THREE.BufferAttribute(normBuf,3);const idxAttr=new THREE.BufferAttribute(indexBuf,1);
+surfGeo.setAttribute('position',posAttr);surfGeo.setAttribute('normal',normAttr);surfGeo.setIndex(idxAttr);
+const _tmpMat=new THREE.Matrix4(),_tmpPos=new THREE.Vector3(),_tmpQuat=new THREE.Quaternion(),_tmpScale=new THREE.Vector3(),_tmpDir=new THREE.Vector3(),_up=new THREE.Vector3(0,1,0);
+
+function updateSurface(){const{R,Rt,H,psi,level,nRod,nRot}=STATE;const Rb=R;const RtVal=(level>=2)?Rt:R;const rod=computeRodPoints(Rb,RtVal,H,psi,nRod);computeSurfaceVertices(rod,nRot,posBuf,normBuf);posAttr.needsUpdate=true;normAttr.needsUpdate=true;surfGeo.computeBoundingSphere();diskTop.scale.set(RtVal,RtVal,RtVal);diskBot.scale.set(Rb,Rb,Rb);const cls=classifySurface(Rb,RtVal,H,psi);const labelEl=document.getElementById('surface-label');if(level===0){const prev=labelEl.dataset.prevType||'';if(cls.type!==prev){labelEl.textContent='모양이 바뀌었어요!';labelEl.style.opacity='1';setTimeout(()=>{labelEl.style.opacity='0.5'},1500)}labelEl.dataset.prevType=cls.type}else if(level===1){labelEl.textContent=cls.label_ko;labelEl.style.opacity='0.6'}else{labelEl.textContent=cls.label_ko;labelEl.style.opacity='1'}updateStatusLabel(cls);if(STATE.showSection){const sr=computeSectionRadius(Rb,RtVal,H,psi,STATE.sectionY);sectionMesh.scale.set(sr,sr,sr);sectionMesh.position.y=STATE.sectionY}if(level>=2&&STATE.contextPanel==='profile')drawProfile(Rb,RtVal,H,psi);if(STATE.challengeActive)updateChallengeProgress();if(STATE.predictionActive)checkPredictionVerified();if(STATE.mathOpen)updateMathPanel();if(STATE.mathHighlight)updateMathHighlights()}
+
+function updateStatusLabel(cls){const el=document.getElementById('status-label');if(STATE.mode==='exhibit'){el.textContent='화면을 터치하여 탐구를 시작하세요';el.style.opacity='0.7'}else{if(STATE.autoDemo){el.textContent=cls?cls.label_ko:''}else if(STATE.level>=1){const deg=Math.round(STATE.psi*180/Math.PI);el.textContent='ψ = '+deg+'° · '+cls.label_ko}else{el.textContent=cls.label_ko}el.style.opacity='0.5'}}
+
+function updateRod(angle){const{R,Rt,H,psi,nRod,level}=STATE;const RtVal=(level>=2)?Rt:R;const rod=computeRodPoints(R,RtVal,H,psi,nRod);const bx=rod[0],by=rod[1],bz=rod[2];const n3=nRod*3;const tx=rod[n3],ty=rod[n3+1],tz=rod[n3+2];const ca=Math.cos(angle),sa=Math.sin(angle);const wx=bx*ca-bz*sa,wy=by,wz=bx*sa+bz*ca;const ex=tx*ca-tz*sa,ey=ty,ez=tx*sa+tz*ca;const dx=ex-wx,dy=ey-wy,dz=ez-wz;const len=Math.sqrt(dx*dx+dy*dy+dz*dz);rodMesh.position.set(wx,wy,wz);_tmpDir.set(dx,dy,dz).normalize();_tmpQuat.setFromUnitVectors(_up,_tmpDir);rodMesh.quaternion.copy(_tmpQuat);rodMesh.scale.set(1,len,1)}
+
+function updateGhosts(){const{R,Rt,H,psi,nRod,nGhost,rotAngle,level}=STATE;const RtVal=(level>=2)?Rt:R;const rod=computeRodPoints(R,RtVal,H,psi,nRod);const bx=rod[0],by=rod[1],bz=rod[2];const n3=nRod*3;const tx=rod[n3],ty=rod[n3+1],tz=rod[n3+2];for(let g=0;g<nGhost;g++){const ang=rotAngle+(g+1)*Math.PI*2/nGhost;const ca=Math.cos(ang),sa=Math.sin(ang);const wx=bx*ca-bz*sa,wy=by,wz=bx*sa+bz*ca;const ex=tx*ca-tz*sa,ey=ty,ez=tx*sa+tz*ca;const dx=ex-wx,dy=ey-wy,dz=ez-wz;const len=Math.sqrt(dx*dx+dy*dy+dz*dz);_tmpPos.set(wx,wy,wz);_tmpDir.set(dx,dy,dz).normalize();_tmpQuat.setFromUnitVectors(_up,_tmpDir);_tmpScale.set(1,len,1);_tmpMat.compose(_tmpPos,_tmpQuat,_tmpScale);ghostMesh.setMatrixAt(g,_tmpMat)}ghostMesh.instanceMatrix.needsUpdate=true}
+
+function drawProfile(Rb,Rt,H,psi){const cvs=document.getElementById('profile-canvas');if(!cvs)return;const ctx=cvs.getContext('2d');const w=cvs.width=cvs.clientWidth*2;const h=cvs.height=cvs.clientHeight*2;ctx.clearRect(0,0,w,h);const profile=computeProfileCurve(Rb,Rt,H,psi,100);const maxR=Math.max(Rb,Rt,0.5);const padX=40,padY=20,plotW=w-padX*2,plotH=h-padY*2;ctx.strokeStyle='rgba(255,255,255,0.2)';ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(padX,padY);ctx.lineTo(padX,h-padY);ctx.moveTo(padX,h/2);ctx.lineTo(w-padX,h/2);ctx.stroke();ctx.fillStyle='rgba(255,255,255,0.4)';ctx.font='20px sans-serif';ctx.fillText('y',padX-20,padY+10);ctx.fillText('ρ',w-padX+5,h/2+6);ctx.strokeStyle='#6ee7b7';ctx.lineWidth=3;ctx.beginPath();for(let i=0;i<100;i++){const y=profile[i*2],rho=profile[i*2+1];const px=padX+(rho/maxR)*(plotW*0.9);const py=padY+((H-y)/(2*H))*plotH;i===0?ctx.moveTo(px,py):ctx.lineTo(px,py)}ctx.stroke();ctx.strokeStyle='rgba(110,231,183,0.3)';ctx.lineWidth=2;ctx.setLineDash([4,4]);ctx.beginPath();for(let i=0;i<100;i++){const y=profile[i*2],rho=profile[i*2+1];const px=padX-(rho/maxR)*(plotW*0.3)+plotW*0.3;const py=padY+((H-y)/(2*H))*plotH;i===0?ctx.moveTo(px,py):ctx.lineTo(px,py)}ctx.stroke();ctx.setLineDash([]);if(STATE.showSection){const sy=STATE.sectionY;const py=padY+((H-sy)/(2*H))*plotH;const sr=computeSectionRadius(Rb,Rt,H,psi,sy);const px=padX+(sr/maxR)*(plotW*0.9);ctx.strokeStyle='#f59e0b';ctx.lineWidth=2;ctx.setLineDash([6,3]);ctx.beginPath();ctx.moveTo(padX,py);ctx.lineTo(w-padX,py);ctx.stroke();ctx.setLineDash([]);ctx.fillStyle='#f59e0b';ctx.beginPath();ctx.arc(px,py,5,0,Math.PI*2);ctx.fill();ctx.font='18px sans-serif';ctx.fillText('ρ='+sr.toFixed(2),px+10,py-8)}}
+
+const orbit={theta:0.6,phi:0.4,dist:12,dragging:false,lastX:0,lastY:0,pinchDist:0};
+function updateCamera(){const{theta,phi,dist}=orbit;camera.position.set(dist*Math.sin(phi)*Math.cos(theta),dist*Math.cos(phi),dist*Math.sin(phi)*Math.sin(theta));camera.lookAt(0,0,0)}
+updateCamera();
+
+// 모드 시스템
+function setMode(mode){STATE.mode=mode;document.body.classList.remove('mode-exhibit','mode-explore');document.body.classList.add('mode-'+mode);const btn=document.getElementById('mode-switch-btn');if(mode==='exhibit'){btn.textContent='🔬 탐구하기';resetToDefault(performance.now())}else{btn.textContent='🎪 전시로 돌아가기';STATE.autoDemo=false;setContextPanel('challenge');activateChallenge(STATE.challengeIdx)}updateStatusLabel(classifySurface(STATE.R,(STATE.level>=2)?STATE.Rt:STATE.R,STATE.H,STATE.psi))}
+document.getElementById('mode-switch-btn').addEventListener('click',()=>{setMode(STATE.mode==='exhibit'?'explore':'exhibit');userInteracted()});
+
+function setContextPanel(panel){if(STATE.contextPanel===panel){STATE.contextPanel=null}else{STATE.contextPanel=panel}document.querySelectorAll('.ctx-content').forEach(el=>el.classList.remove('visible'));['btn-challenge','btn-gallery','btn-math','btn-profile'].forEach(id=>{document.getElementById(id).classList.remove('active')});const pm={'challenge':'challenge-panel','gallery':'gallery-panel','math':'math-panel','profile':'profile-panel'};const bm={'challenge':'btn-challenge','gallery':'btn-gallery','math':'btn-math','profile':'btn-profile'};if(STATE.contextPanel&&pm[STATE.contextPanel]){document.getElementById(pm[STATE.contextPanel]).classList.add('visible');document.getElementById(bm[STATE.contextPanel]).classList.add('active')}STATE.challengeActive=(STATE.contextPanel==='challenge');STATE.galleryOpen=(STATE.contextPanel==='gallery');STATE.mathOpen=(STATE.contextPanel==='math');if(STATE.contextPanel==='gallery')renderGalleryCards();if(STATE.contextPanel==='math')updateMathPanel();if(STATE.contextPanel!=='math'){STATE.mathHighlight=null;updateMathHighlights()}if(STATE.contextPanel!=='gallery')closeMetaphorSelector();if(STATE.contextPanel==='profile'){const RtVal=(STATE.level>=2)?STATE.Rt:STATE.R;drawProfile(STATE.R,RtVal,STATE.H,STATE.psi)}}
+
+// 터치존 이벤트 전파 차단
+document.getElementById('touch-zone').addEventListener('pointerdown',e=>e.stopPropagation());
+document.getElementById('touch-zone').addEventListener('touchstart',e=>e.stopPropagation(),{passive:false});
+
+// 캔버스 이벤트
+canvas.addEventListener('pointerdown',e=>{if(e.pointerType==='touch')return;if(STATE.mode==='exhibit'){setMode('explore');return}orbit.dragging=true;orbit.lastX=e.clientX;orbit.lastY=e.clientY;userInteracted()});
+canvas.addEventListener('pointermove',e=>{if(!orbit.dragging||e.pointerType==='touch')return;orbit.theta+=(e.clientX-orbit.lastX)*0.005;orbit.phi=Math.max(0.1,Math.min(Math.PI-0.1,orbit.phi+(e.clientY-orbit.lastY)*0.005));orbit.lastX=e.clientX;orbit.lastY=e.clientY;updateCamera()});
+canvas.addEventListener('pointerup',()=>{orbit.dragging=false});
+canvas.addEventListener('wheel',e=>{e.preventDefault();orbit.dist=Math.max(4,Math.min(25,orbit.dist+e.deltaY*0.01));updateCamera();userInteracted()},{passive:false});
+canvas.addEventListener('touchstart',e=>{e.preventDefault();if(STATE.mode==='exhibit'){setMode('explore');return}const ts=Array.from(e.touches);if(ts.length===1){orbit.lastX=ts[0].clientX;orbit.lastY=ts[0].clientY}else if(ts.length===2){orbit.pinchDist=Math.hypot(ts[1].clientX-ts[0].clientX,ts[1].clientY-ts[0].clientY)}userInteracted()},{passive:false});
+canvas.addEventListener('touchmove',e=>{e.preventDefault();const ts=Array.from(e.touches);if(ts.length===1){orbit.theta+=(ts[0].clientX-orbit.lastX)*0.005;orbit.phi=Math.max(0.1,Math.min(Math.PI-0.1,orbit.phi+(ts[0].clientY-orbit.lastY)*0.005));orbit.lastX=ts[0].clientX;orbit.lastY=ts[0].clientY;updateCamera()}else if(ts.length===2){const nd=Math.hypot(ts[1].clientX-ts[0].clientX,ts[1].clientY-ts[0].clientY);orbit.dist=Math.max(4,Math.min(25,orbit.dist*(orbit.pinchDist/Math.max(nd,1))));orbit.pinchDist=nd;updateCamera()}},{passive:false});
+
+// 슬라이더
+const sliderPsi=document.getElementById('slider-psi'),sliderR=document.getElementById('slider-R'),sliderRt=document.getElementById('slider-Rt'),sliderSection=document.getElementById('slider-section');
+sliderPsi.addEventListener('input',()=>{STATE.psi=parseInt(sliderPsi.value)/180*Math.PI;document.getElementById('val-psi').textContent=STATE.level>=1?sliderPsi.value+'°':'';updateSurface();userInteracted()});
+sliderR.addEventListener('input',()=>{STATE.R=parseInt(sliderR.value)/10;if(STATE.level<2)STATE.Rt=STATE.R;document.getElementById('val-R').textContent=STATE.R.toFixed(1);updateSurface();userInteracted()});
+sliderRt.addEventListener('input',()=>{STATE.Rt=parseInt(sliderRt.value)/10;document.getElementById('val-Rt').textContent=STATE.Rt.toFixed(1);updateSurface();userInteracted()});
+sliderSection.addEventListener('input',()=>{STATE.sectionY=parseInt(sliderSection.value)/100*STATE.H;document.getElementById('val-section').textContent='y='+STATE.sectionY.toFixed(1);updateSurface();userInteracted()});
+
+function setLevel(lv){STATE.level=lv;document.querySelectorAll('.level-tab').forEach(t=>t.classList.toggle('active',parseInt(t.dataset.level)===lv));document.getElementById('row-R').classList.toggle('hidden',lv<1);document.getElementById('row-Rt').classList.toggle('hidden',lv<2);document.getElementById('row-section').classList.toggle('hidden',lv<2);document.getElementById('btn-section-vis').classList.toggle('hidden',lv<2);document.getElementById('btn-profile').classList.toggle('hidden',lv<2);if(lv<2)STATE.Rt=STATE.R;document.getElementById('val-psi').textContent=lv>=1?sliderPsi.value+'°':'';const subs=['막대를 비틀어 보세요','반지름을 조절해 보세요','상단 반지름을 따로 움직여 보세요'];document.getElementById('subtitle').textContent=subs[lv]||'';if(lv<2&&STATE.contextPanel==='profile')setContextPanel('challenge');updateSurface()}
+document.querySelectorAll('.level-tab').forEach(tab=>{tab.addEventListener('click',()=>{setLevel(parseInt(tab.dataset.level));userInteracted()})});
+
+// 토글 버튼
+document.getElementById('btn-play').addEventListener('click',()=>{STATE.playing=!STATE.playing;document.getElementById('btn-play').querySelector('.btn-icon').textContent=STATE.playing?'⏸':'▶';document.getElementById('btn-play').classList.toggle('active',STATE.playing);userInteracted()});
+document.getElementById('btn-ghost').addEventListener('click',()=>{STATE.showGhost=!STATE.showGhost;ghostMesh.visible=STATE.showGhost;document.getElementById('btn-ghost').classList.toggle('active',STATE.showGhost);if(STATE.showGhost)updateGhosts();userInteracted()});
+document.getElementById('btn-wireframe').addEventListener('click',()=>{STATE.showWireframe=!STATE.showWireframe;surfWire.visible=STATE.showWireframe;document.getElementById('btn-wireframe').classList.toggle('active',STATE.showWireframe);userInteracted()});
+document.getElementById('btn-section-vis').addEventListener('click',()=>{STATE.showSection=!STATE.showSection;sectionMesh.visible=STATE.showSection;document.getElementById('btn-section-vis').classList.toggle('active',STATE.showSection);document.getElementById('row-section').classList.toggle('hidden',!STATE.showSection||STATE.level<2);if(STATE.showSection)updateSurface();userInteracted()});
+
+// 컨텍스트 버튼
+document.getElementById('btn-challenge').addEventListener('click',()=>{if(STATE.predictionActive)return;setContextPanel('challenge');if(STATE.challengeActive)activateChallenge(STATE.challengeIdx);userInteracted()});
+document.getElementById('btn-gallery').addEventListener('click',()=>{if(STATE.predictionActive)return;setContextPanel('gallery');userInteracted()});
+document.getElementById('btn-math').addEventListener('click',()=>{if(STATE.predictionActive)return;setContextPanel('math');userInteracted()});
+document.getElementById('btn-profile').addEventListener('click',()=>{setContextPanel('profile');userInteracted()});
+
+// 도전 카드
+(function(){const dotsEl=document.getElementById('ch-dots');CHALLENGES.forEach((_,i)=>{const dot=document.createElement('div');dot.className='ch-dot';dot.dataset.idx=i;dotsEl.appendChild(dot)})})();
+function activateChallenge(idx){idx=Math.max(0,Math.min(CHALLENGES.length-1,idx));STATE.challengeIdx=idx;const ch=CHALLENGES[idx];document.getElementById('ch-emoji').textContent=ch.emoji;document.getElementById('ch-title').textContent=ch.title;document.getElementById('ch-hint').textContent=ch.hint;document.getElementById('ch-hint').classList.remove('show');document.getElementById('ch-prev').disabled=(idx===0);document.getElementById('ch-next').disabled=(idx===CHALLENGES.length-1);document.querySelectorAll('.ch-dot').forEach((d,i)=>{d.classList.toggle('active',i===idx);d.classList.toggle('done',STATE.challengeCompleted[i])});if(ch.minLevel>STATE.level)setLevel(ch.minLevel);updateChallengeProgress()}
+function updateChallengeProgress(){if(!STATE.challengeActive||STATE.challengeCelebrating||STATE.predictionActive)return;const ch=CHALLENGES[STATE.challengeIdx];const RtVal=(STATE.level>=2)?STATE.Rt:STATE.R;const st={R_b:STATE.R,R_t:RtVal,H:STATE.H,psi:STATE.psi,showSection:STATE.showSection,sectionY:STATE.sectionY};const r=checkGoal(st,ch.goal);document.getElementById('ch-progress-fill').style.width=(r.progress*100)+'%';const msgEl=document.getElementById('ch-message');msgEl.textContent=r.message_ko;msgEl.classList.toggle('achieved',r.achieved);if(r.achieved&&!STATE.challengeCompleted[STATE.challengeIdx])celebrateGoal()}
+function celebrateGoal(){STATE.challengeCelebrating=true;STATE.challengeCompleted[STATE.challengeIdx]=true;saveToGallery();checkMathUnlock();document.querySelectorAll('.ch-dot').forEach((dot,i)=>{dot.classList.toggle('done',STATE.challengeCompleted[i])});const overlay=document.getElementById('celebration-overlay');const textEl=document.getElementById('celebrate-text');textEl.textContent=CHALLENGES[STATE.challengeIdx].emoji+' 성공!';textEl.style.animation='none';void textEl.offsetWidth;textEl.style.animation='';overlay.classList.add('show');spawnParticles(overlay,20);setTimeout(()=>{overlay.classList.remove('show');overlay.querySelectorAll('.particle').forEach(p=>p.remove());STATE.challengeCelebrating=false;if(!STATE.challengeActive)return;const predIdx=PREDICTIONS.findIndex(p=>p.afterChallenge===STATE.challengeIdx);if(predIdx>=0){showPrediction(predIdx)}else{const nextIdx=STATE.challengeIdx+1;if(nextIdx<CHALLENGES.length){document.getElementById('ch-message').textContent='📸 이름을 붙여 보고, ▶ 다음 도전!'}else{document.getElementById('ch-message').textContent='🏆 모든 도전 완료! 📸 이름을 붙여 보세요'}}},2200)}
+function spawnParticles(container,count){const colors=['#6ee7b7','#34d399','#fbbf24','#f59e0b','#818cf8','#fb7185'];for(let i=0;i<count;i++){const p=document.createElement('div');p.className='particle';const angle=(i/count)*Math.PI*2+Math.random()*0.5;const dist=80+Math.random()*120;p.style.setProperty('--dx',Math.cos(angle)*dist+'px');p.style.setProperty('--dy',Math.sin(angle)*dist+'px');p.style.background=colors[i%colors.length];p.style.left='50%';p.style.top='50%';p.style.width=(6+Math.random()*6)+'px';p.style.height=p.style.width;container.appendChild(p)}}
+document.getElementById('ch-prev').addEventListener('click',()=>{activateChallenge(STATE.challengeIdx-1);userInteracted()});
+document.getElementById('ch-next').addEventListener('click',()=>{activateChallenge(STATE.challengeIdx+1);userInteracted()});
+document.getElementById('ch-hint-btn').addEventListener('click',()=>{document.getElementById('ch-hint').classList.toggle('show');userInteracted()});
+
+// 예측
+function showPrediction(predIdx){STATE.predictionActive=true;STATE.predictionIdx=predIdx;STATE.predictionChoice=-1;STATE.predictionVerified=false;STATE.predictionSnapshotPsi=STATE.psi;const pred=PREDICTIONS[predIdx];document.getElementById('pred-question').textContent=pred.question;const choicesEl=document.getElementById('pred-choices');choicesEl.innerHTML='';pred.choices.forEach((ch,i)=>{const card=document.createElement('div');card.className='pred-choice';card.innerHTML='<span class="pred-choice-emoji">'+ch.emoji+'</span><span class="pred-choice-text">'+ch.text+'</span>';card.addEventListener('click',()=>selectPrediction(i));choicesEl.appendChild(card)});document.getElementById('pred-verify').classList.remove('show');document.getElementById('pred-result').innerHTML='';document.getElementById('pred-result').classList.remove('show');document.getElementById('pred-dismiss').classList.remove('show');document.getElementById('prediction-panel').classList.add('visible')}
+function selectPrediction(idx){STATE.predictionChoice=idx;document.querySelectorAll('.pred-choice').forEach((c,i)=>c.classList.toggle('selected',i===idx));document.getElementById('pred-verify').classList.add('show');document.getElementById('pred-verify').textContent=PREDICTIONS[STATE.predictionIdx].verifyHint}
+function checkPredictionVerified(){if(!STATE.predictionActive||STATE.predictionChoice<0||STATE.predictionVerified)return;const pred=PREDICTIONS[STATE.predictionIdx];const RtVal=(STATE.level>=2)?STATE.Rt:STATE.R;const st={psi:STATE.psi,R_t:RtVal,showSection:STATE.showSection};if(pred.checkVerify(st)){STATE.predictionVerified=true;const resultEl=document.getElementById('pred-result');const choice=pred.choices[STATE.predictionChoice];const actual=pred.getActualText();resultEl.innerHTML='<div class="pred-result-row"><span class="pred-result-label yours">너의 예측</span><span class="pred-result-text">'+choice.emoji+' '+choice.text+'</span></div><div class="pred-result-row"><span class="pred-result-label actual">실제로는</span><span class="pred-result-text">'+actual+'</span></div><div class="pred-wonder">'+pred.wonder+'</div>';resultEl.classList.add('show');document.getElementById('pred-dismiss').classList.add('show');document.getElementById('pred-verify').classList.remove('show')}}
+function dismissPrediction(){STATE.predictionActive=false;document.getElementById('prediction-panel').classList.remove('visible')}
+document.getElementById('pred-dismiss').addEventListener('click',()=>{dismissPrediction();userInteracted()});
+document.getElementById('prediction-panel').addEventListener('pointerdown',e=>e.stopPropagation());
+document.getElementById('prediction-panel').addEventListener('touchstart',e=>e.stopPropagation(),{passive:false});
+
+// 갤러리
+function saveToGallery(){const RtVal=(STATE.level>=2)?STATE.Rt:STATE.R;const cls=classifySurface(STATE.R,RtVal,STATE.H,STATE.psi);const exists=STATE.gallery.some(e=>Math.abs(e.psi-STATE.psi)<0.01&&Math.abs(e.R-STATE.R)<0.01&&Math.abs(e.Rt-RtVal)<0.01);if(exists)return;STATE.gallery.push({psi:STATE.psi,R:STATE.R,Rt:RtVal,H:STATE.H,level:STATE.level,type:cls.type,label_ko:cls.label_ko,tagIdx:-1,timestamp:Date.now()});updateGalleryBadge()}
+function updateGalleryBadge(){const badge=document.getElementById('gallery-badge');const count=STATE.gallery.length;badge.textContent=count;badge.classList.toggle('show',count>0)}
+function renderGalleryCards(){const container=document.getElementById('gallery-cards');container.innerHTML='';if(STATE.gallery.length===0){container.innerHTML='<div class="gallery-empty">도전을 완료하면 발견이 저장돼요</div>';return}STATE.gallery.forEach((entry,idx)=>{const card=document.createElement('div');card.className='gallery-card';const miniCanvas=document.createElement('canvas');miniCanvas.width=208;miniCanvas.height=160;card.appendChild(miniCanvas);const ctx=miniCanvas.getContext('2d');const profile=computeProfileCurve(entry.R,entry.Rt,entry.H,entry.psi,50);const maxR=Math.max(entry.R,entry.Rt,0.5);ctx.strokeStyle='#6ee7b7';ctx.lineWidth=2;ctx.beginPath();for(let i=0;i<50;i++){const y=profile[i*2],rho=profile[i*2+1];const px=20+(rho/maxR)*150;const py=10+((entry.H-y)/(2*entry.H))*140;i===0?ctx.moveTo(px,py):ctx.lineTo(px,py)}ctx.stroke();const typeLabel=document.createElement('div');typeLabel.className='gallery-card-type';typeLabel.textContent=entry.label_ko;card.appendChild(typeLabel);const tagLabel=document.createElement('div');if(entry.tagIdx>=0){tagLabel.className='gallery-card-tag';tagLabel.textContent=METAPHOR_TAGS[entry.tagIdx].emoji+' '+METAPHOR_TAGS[entry.tagIdx].text}else{tagLabel.className='gallery-card-tag empty';tagLabel.textContent='탭하여 이름 붙이기'}card.appendChild(tagLabel);card.addEventListener('click',()=>{STATE.metaphorTarget=idx;showMetaphorSelector(entry)});container.appendChild(card)})}
+function showMetaphorSelector(entry){const grid=document.getElementById('metaphor-grid');grid.innerHTML='';METAPHOR_TAGS.forEach((tag,i)=>{const opt=document.createElement('div');opt.className='metaphor-option'+(entry.tagIdx===i?' selected':'');opt.innerHTML='<span class="metaphor-emoji">'+tag.emoji+'</span><span class="metaphor-text">'+tag.text+'</span>';opt.addEventListener('click',()=>{applyMetaphor(STATE.metaphorTarget,i)});grid.appendChild(opt)});document.getElementById('metaphor-selector').classList.add('visible')}
+function closeMetaphorSelector(){document.getElementById('metaphor-selector').classList.remove('visible');STATE.metaphorTarget=-1}
+function applyMetaphor(galleryIdx,tagIdx){if(galleryIdx<0||galleryIdx>=STATE.gallery.length)return;STATE.gallery[galleryIdx].tagIdx=tagIdx;closeMetaphorSelector();renderGalleryCards();if(STATE.challengeActive){const tag=METAPHOR_TAGS[tagIdx];document.getElementById('ch-message').textContent=tag.emoji+' "'+tag.text+'"로 이름 붙였어요!'}checkMathUnlock()}
+
+// 수학 패널
+function checkMathUnlock(){const hasCompleted=STATE.challengeCompleted.some(c=>c);const hasNamed=STATE.gallery.some(e=>e.tagIdx>=0);const unlocked=hasCompleted&&hasNamed;if(unlocked!==STATE.mathUnlocked){STATE.mathUnlocked=unlocked;document.getElementById('btn-math').classList.toggle('hidden',!unlocked)}}
+function updateMathPanel(){const RtVal=(STATE.level>=2)?STATE.Rt:STATE.R;const transArea=document.getElementById('math-transition-area');const eqArea=document.getElementById('math-equation-area');const cls=classifySurface(STATE.R,RtVal,STATE.H,STATE.psi);const namedEntry=STATE.gallery.find(e=>e.tagIdx>=0&&e.type===cls.type);if(namedEntry){const tag=METAPHOR_TAGS[namedEntry.tagIdx];transArea.innerHTML='<div class="math-transition"><div class="math-transition-row"><span class="math-transition-label mine">내 이름</span><span class="math-transition-text">'+tag.emoji+' "'+tag.text+'"</span></div><div class="math-transition-arrow">↓</div><div class="math-transition-row"><span class="math-transition-label math">수학 이름</span><span class="math-transition-text">'+cls.label_ko+' ('+cls.label_en+')</span></div></div>'}else{transArea.innerHTML='<div class="math-transition"><div class="math-transition-row"><span class="math-transition-label math">현재 곡면</span><span class="math-transition-text">'+cls.label_ko+' ('+cls.label_en+')</span></div></div>'}const sf=computeStandardForm(STATE.R,RtVal,STATE.H,STATE.psi);if(sf){const aVal=sf.a.toFixed(2),cVal=sf.c.toFixed(2),a2Val=(sf.a*sf.a).toFixed(2),c2Val=(sf.c*sf.c).toFixed(2);const hlA=STATE.mathHighlight==='a'?' highlight-a':'';const hlC=STATE.mathHighlight==='c'?' highlight-c':'';eqArea.innerHTML='<div class="math-equation-box"><div class="math-equation">(x²+z²)/a² − y²/c² = 1</div><div style="display:flex;gap:16px;justify-content:center;margin-top:10px;"><span class="math-term'+hlA+'" data-term="a">a² = '+a2Val+'</span><span class="math-term'+hlC+'" data-term="c">c² = '+c2Val+'</span></div></div><div class="math-params"><div class="math-param'+(STATE.mathHighlight==='a'?' active-a':'')+'" data-term="a"><div class="math-param-name color-a">a = '+aVal+'</div><div class="math-param-desc">허리 반지름</div></div><div class="math-param'+(STATE.mathHighlight==='c'?' active-c':'')+'" data-term="c"><div class="math-param-name color-c">c = '+cVal+'</div><div class="math-param-desc">벌어짐 정도</div></div></div>';eqArea.querySelectorAll('[data-term]').forEach(el=>{el.addEventListener('click',()=>{const term=el.dataset.term;STATE.mathHighlight=(STATE.mathHighlight===term)?null:term;updateMathPanel();updateMathHighlights();userInteracted()})})}else{let reason='';if(Math.abs(STATE.R-RtVal)>1e-8)reason='대칭 모드(R = R<sub>t</sub>)에서만<br>표준형을 계산할 수 있어요';else if(STATE.psi<1e-8)reason='비틀림을 주면 쌍곡면이 되고,<br>그때 표준형이 나타나요';else if(Math.abs(STATE.psi-Math.PI)<1e-8)reason='축 접촉 상태에서는<br>표준형이 정의되지 않아요';else reason='이 조건에서는 표준형이 없어요';eqArea.innerHTML='<div class="math-unavailable">'+reason+'</div>';STATE.mathHighlight=null;updateMathHighlights()}}
+function updateMathHighlights(){if(!STATE.mathHighlight){waistHighlight.visible=false;cAxisMesh.visible=false;cMarkerTop.visible=false;cMarkerBot.visible=false;return}const RtVal=(STATE.level>=2)?STATE.Rt:STATE.R;const sf=computeStandardForm(STATE.R,RtVal,STATE.H,STATE.psi);if(STATE.mathHighlight==='a'&&sf){const w=computeWaistRadius(STATE.R,RtVal,STATE.H,STATE.psi);const prevA=waistHighlight.userData.lastA;if(prevA===undefined||Math.abs(sf.a-prevA)>0.003){waistHighlight.geometry.dispose();waistHighlight.geometry=new THREE.RingGeometry(Math.max(0,sf.a-WAIST_BAND),sf.a+WAIST_BAND,64);waistHighlight.userData.lastA=sf.a}waistHighlight.visible=true;waistHighlight.position.y=w.waistY;waistHighlight.scale.set(1,1,1)}else{waistHighlight.visible=false}if(STATE.mathHighlight==='c'&&sf){const cLen=Math.min(Math.abs(sf.c),STATE.H)*2;cAxisMesh.visible=true;cAxisMesh.position.y=0;cAxisMesh.scale.set(1,cLen,1);const markerY=Math.min(Math.abs(sf.c),STATE.H);cMarkerTop.visible=true;cMarkerBot.visible=true;cMarkerTop.position.y=markerY;cMarkerBot.position.y=-markerY}else{cAxisMesh.visible=false;cMarkerTop.visible=false;cMarkerBot.visible=false}}
+
+function userInteracted(){STATE.idleTimer=performance.now();if(STATE.autoDemo)STATE.autoDemo=false}
+function resetToDefault(now){STATE.psi=0;STATE.R=2.0;STATE.Rt=2.0;STATE.playing=true;STATE.showGhost=false;STATE.showWireframe=false;STATE.showSection=false;ghostMesh.visible=false;surfWire.visible=false;sectionMesh.visible=false;document.getElementById('btn-ghost').classList.remove('active');document.getElementById('btn-wireframe').classList.remove('active');document.getElementById('btn-section-vis').classList.remove('active');sliderPsi.value=0;sliderR.value=20;sliderRt.value=20;document.getElementById('val-psi').textContent='';document.getElementById('val-R').textContent='2.0';document.getElementById('val-Rt').textContent='2.0';document.getElementById('btn-play').querySelector('.btn-icon').textContent='⏸';document.getElementById('btn-play').classList.add('active');setLevel(0);STATE.idleTimer=now;STATE.challengeActive=false;STATE.challengeIdx=0;STATE.challengeCompleted=[false,false,false,false];STATE.challengeCelebrating=false;STATE.predictionActive=false;STATE.predictionIdx=-1;STATE.predictionChoice=-1;STATE.predictionVerified=false;document.getElementById('prediction-panel').classList.remove('visible');STATE.gallery=[];STATE.galleryOpen=false;STATE.metaphorTarget=-1;closeMetaphorSelector();updateGalleryBadge();STATE.mathOpen=false;STATE.mathHighlight=null;STATE.mathUnlocked=false;document.getElementById('btn-math').classList.add('hidden');waistHighlight.userData.lastA=undefined;updateMathHighlights();STATE.contextPanel=null;document.querySelectorAll('.ctx-content').forEach(el=>el.classList.remove('visible'));['btn-challenge','btn-gallery','btn-math','btn-profile'].forEach(id=>{document.getElementById(id).classList.remove('active')});STATE.autoDemo=true;STATE.autoDemoStart=now}
+function checkIdle(now){if(STATE.mode==='explore'&&now-STATE.idleTimer>STATE.IDLE_TIMEOUT)setMode('exhibit')}
+
+function updateAutoDemo(now){if(!STATE.autoDemo)return;if(now-STATE.idleTimer<500&&now-STATE.autoDemoStart>500){STATE.autoDemo=false;return}const CYCLE=24000;const elapsed=(now-STATE.autoDemoStart)%CYCLE;const phase=elapsed/CYCLE;let targetPsi;if(phase<0.08){targetPsi=0}else if(phase<0.42){targetPsi=((phase-0.08)/0.34)*Math.PI*0.5}else if(phase<0.54){targetPsi=Math.PI*0.5+((phase-0.42)/0.12)*Math.PI*0.5}else if(phase<0.80){targetPsi=Math.PI*(1.0-(phase-0.54)/0.26)}else{targetPsi=0}STATE.psi=targetPsi;sliderPsi.value=Math.round(targetPsi*180/Math.PI);document.getElementById('val-psi').textContent='';updateSurface()}
+
+let prevTime=performance.now();
+function animate(now){requestAnimationFrame(animate);const dt=Math.min((now-prevTime)/1000,0.1);prevTime=now;if(STATE.playing)STATE.rotAngle+=STATE.rotSpeed*dt;updateAutoDemo(now);updateRod(STATE.rotAngle);if(STATE.showGhost)updateGhosts();checkIdle(now);renderer.render(scene,camera)}
+
+window.addEventListener('resize',()=>{const w=viewerArea.clientWidth;const h=viewerArea.clientHeight;renderer.setSize(w,h);camera.aspect=w/h;camera.updateProjectionMatrix()});
+
+(function initDocentReset(){const titleEl=document.getElementById('title-overlay');const flashEl=document.getElementById('reset-flash');let tapTimes=[];function docentReset(){flashEl.classList.add('show');setTimeout(()=>flashEl.classList.remove('show'),200);setMode('exhibit')}titleEl.addEventListener('pointerdown',e=>{e.stopPropagation();const now=Date.now();tapTimes=tapTimes.filter(t=>now-t<800);tapTimes.push(now);if(tapTimes.length>=3){tapTimes=[];docentReset()}});titleEl.addEventListener('touchstart',e=>{e.stopPropagation()},{passive:false})})();
+
+updateSurface();
+STATE.idleTimer=performance.now();
+STATE.autoDemo=true;
+STATE.autoDemoStart=performance.now();
+setMode('exhibit');
+animate(performance.now());
+</script>
+</body>
+</html>
